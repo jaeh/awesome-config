@@ -21,8 +21,8 @@ theme.fg_focus      = '#ffffff'
 theme.fg_urgent     = '#ffffff'
 theme.fg_minimize   = '#ffffff'
 
--- No window decorations: borders off; titlebars disabled via the rules
-theme.border_width  = 0
+-- No window decorations: 1px borders; titlebars disabled via the rules
+theme.border_width  = 1
 theme.border_normal = '#000000'
 theme.border_focus  = '#535d6c'
 theme.border_marked = '#91231c'

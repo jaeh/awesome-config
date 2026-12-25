@@ -1,86 +1,92 @@
-local wibox = require('wibox')
-local vicious = require('vicious')
-local awful = require('awful')
-local naughty = require('naughty')
-local beautiful = require('beautiful')
+-- Battery widget with low-battery naughty notifications.
+-- Ported from the old vicious-based batwidget (the broken suspend() call
+-- and /home/j/test.txt debug leftover are gone).
 
--- Create a batwidget (status chrg%)
+local gears = require("gears")
+local wibox = require("wibox")
+local awful = require("awful")
+local naughty = require("naughty")
+local beautiful = require("beautiful")
+local showhide = require("widgets/showhide")
 
--- Initialize widget
-local batwidget = wibox.widget.textbox()
+local widget = wibox.widget.textbox()
 
--- Register widget
---Maybe you will have to change the BAT0 for BAT1, or BAT2... Try :)
-
-local notified = false
-local notifypercent = 12
-local notifypercentstep = 2
-
-
-vicious.register(batwidget, vicious.widgets.bat,
-    function(widget, args)
-        loadState = args[1]
-        loadPercent = args[2]
-        
-        if loadPercent >= 98 then
-            --battery is full
-            return '<span color="' .. beautiful.widget.yellow .. '">ॐ</span>'
-        end
-        
-        -- battery is almost empty
-        if loadState == '-' then
-
-            if loadPercent <= 3 then
-				suspend()
-            
-            elseif loadPercent <= notifypercent then
-                np = notifypercent - notifypercentstep
-                if np >= loadPercent then
-                    notifypercent = np
-
-                    naughty.notify({ 
-						preset = naughty.config.presets.critical,
-                        title = "Battery is running low!",
-                        text = 'Remaining: ' .. loadPercent,
-                        timeout = 10
-                    })
-                end
-            end
-        elseif loadState == '+' then
-            notifypercent = 12
-        end		
-		
-		local color = "#FFFFFF"
-
-        -- battery is being charged:
-        if loadState == "+" then
-            if loadPercent > 50 then
-				color = beautiful.widget.green
-			else 
-				color = beautiful.widget.lightgreen
-			end
-        --battery gets discharged:
-        else
-			if loadPercent < 20 then
-				color = beautiful.widget.red
-			else
-				color = beautiful.widget.yellow
-			end
-        end
-
-        return '<span color="' .. color .. '">bat: </span>' .. loadPercent .. '%'
-    end, 
-5, "BAT0")
-
-batwidget:buttons(awful.util.table.join(
-	awful.button({ }, 3, 
-	function ()
-		suspend()
-	end)
-))
-
-function suspend ()
-  awful.util.spawn("/usr/bin/systemctl suspend")
+-- Find the first battery in /sys/class/power_supply
+local battery
+for name in io.popen("ls -d /sys/class/power_supply/BAT* 2>/dev/null"):lines() do
+    battery = name
+    break
 end
 
-return batwidget
+local notified = {}
+
+local function read(file)
+    if not battery then return nil end
+    local f = io.open(battery .. "/" .. file, "r")
+    if not f then return nil end
+    local value = f:read("*l")
+    f:close()
+    return value
+end
+
+local function update()
+    if not showhide.visible then
+        widget:set_markup("")
+        return
+    end
+    if not battery then
+        widget:set_markup('<span color="' .. (beautiful.widget and beautiful.widget.white or "#aaaaaa") .. '">no bat</span>')
+        return
+    end
+
+    local capacity = tonumber(read("capacity"))
+    local status = read("status")
+    if not capacity then return end
+
+    local color
+    local text
+
+    if status == "Full" or capacity >= 98 then
+        -- battery is full
+        color = beautiful.widget and beautiful.widget.lightgreen or "lightgreen"
+        text = "ॐ"
+        notified = {}
+    elseif status == "Charging" then
+        color = beautiful.widget and beautiful.widget.green or "green"
+        text = "+" .. capacity .. "%"
+        notified = {}
+    else
+        text = capacity .. "%"
+        if capacity <= 20 then
+            color = beautiful.widget and beautiful.widget.red or "red"
+        elseif capacity <= 50 then
+            color = beautiful.widget and beautiful.widget.yellow or "yellow"
+        else
+            color = beautiful.widget and beautiful.widget.lightgreen or "lightgreen"
+        end
+        -- notify on the way down
+        for _, level in ipairs({ 15, 10, 5 }) do
+            if capacity <= level and not notified[level] then
+                notified[level] = true
+                naughty.notify {
+                    title = "Battery low",
+                    text = capacity .. "% remaining",
+                    preset = naughty.config.presets.critical or nil,
+                }
+            end
+        end
+    end
+
+    widget:set_markup('<span color="' .. color .. '">bat:</span> ' .. text)
+end
+
+showhide.connect(update)
+
+gears.timer {
+    timeout = 10,
+    call_now = true,
+    autostart = true,
+    callback = update,
+}
+
+return widget

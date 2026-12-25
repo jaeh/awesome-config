@@ -1,30 +1,56 @@
+-- Temperature widget: shows the hottest /sys/class/thermal zone.
+-- Ported from the old vicious-based thermwidget (thermal_zone0 hardcode
+-- replaced with a scan for the hottest zone).
+
+local gears = require("gears")
 local wibox = require("wibox")
-local vicious = require("vicious")
-local ipairs = ipairs
-
---Init    
-local thermwidget = wibox.widget.textbox()
-local naughty = require("naughty")
 local beautiful = require("beautiful")
+local showhide = require("widgets/showhide")
 
-vicious.register(thermwidget, vicious.widgets.thermal,
-  function (widget, args)
-    local value = ''
+local widget = wibox.widget.textbox()
 
-    if vicious.showhide == true then
-	  local color = beautiful.widget.white
-	  
-	  if args[1] > 90 then
-		color = beautiful.widget.red
-	  elseif args[1] > 75 then
-		color = beautiful.widget.yellow
-	  end
+local function temperature()
+    local hottest
+    for path in io.popen("ls /sys/class/thermal/thermal_zone*/temp 2>/dev/null"):lines() do
+        local f = io.open(path, "r")
+        if f then
+            local t = f:read("*l")
+            f:close()
+            t = tonumber(t)
+            if t and (not hottest or t > hottest) then
+                hottest = t
+            end
+        end
+    end
+    if hottest then return math.floor(hottest / 1000) end
+    return nil
+end
 
-      value = args[1] .. '<span color="' .. color .. '">' .. 'C</span>'
+local function update()
+    if not showhide.visible then
+        widget:set_markup("")
+        return
+    end
+    local value = temperature()
+    if not value then return end
+
+    local color = beautiful.widget and beautiful.widget.lightgreen or "lightgreen"
+    if value > 90 then
+        color = beautiful.widget and beautiful.widget.red or "red"
+    elseif value > 75 then
+        color = beautiful.widget and beautiful.widget.yellow or "yellow"
     end
 
-    return value
-  end, 
-20, "thermal_zone0")
+    widget:set_markup('<span color="' .. color .. '">' .. value .. '°C</span>')
+end
 
-return thermwidget
+showhide.connect(update)
+
+gears.timer {
+    timeout = 10,
+    call_now = true,
+    autostart = true,
+    callback = update,
+}
+
+return widget

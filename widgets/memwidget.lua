@@ -1,25 +1,54 @@
---~ memory widget, shows percentage of total memory thats being used atm
-local wibox = require('wibox')
-local vicious = require('vicious')
-local beautiful = require('beautiful')
+-- Memory usage widget (percentage of used RAM), reads /proc/meminfo.
+-- Ported from the old vicious-based memwidget.
 
-memwidget = wibox.widget.textbox()
+local gears = require("gears")
+local wibox = require("wibox")
+local beautiful = require("beautiful")
+local showhide = require("widgets/showhide")
 
-vicious.register(memwidget, vicious.widgets.mem, function(widget,args)
-  local value = ""
+local widget = wibox.widget.textbox()
 
-  if vicious.showhide == true then
-	local color = beautiful.widget.white
+local function usage()
+    local f = io.open("/proc/meminfo", "r")
+    if not f then return nil end
+    local total, available
+    for line in f:lines() do
+        total = total or line:match("^MemTotal:%s+(%d+)")
+        available = available or line:match("^MemAvailable:%s+(%d+)")
+        if total and available then break end
+    end
+    f:close()
+    if not (total and available) then return nil end
+    total, available = tonumber(total), tonumber(available)
+    if total <= 0 then return nil end
+    return math.floor(100 * (total - available) / total)
+end
 
-	if args[1] > 70 then
-	  color = beautiful.widget.red
-	elseif args[1] > 50 then
-	  color = beautiful.widget.yellow
+local function update()
+    if not showhide.visible then
+        widget:set_markup("")
+        return
+    end
+    local value = usage()
+    if not value then return end
+
+    local color = beautiful.widget and beautiful.widget.lightgreen or "lightgreen"
+    if value > 70 then
+        color = beautiful.widget and beautiful.widget.red or "red"
+    elseif value > 50 then
+        color = beautiful.widget and beautiful.widget.yellow or "yellow"
     end
 
-    value = '<span color="' .. color .. '">mem:</span> ' .. args[1] .. '% '
-  end
-  return value
-end, 5)
+    widget:set_markup('<span color="' .. color .. '">mem:</span> ' .. value .. '%')
+end
 
-return memwidget
+showhide.connect(update)
+
+gears.timer {
+    timeout = 5,
+    call_now = true,
+    autostart = true,
+    callback = update,
+}
+
+return widget
